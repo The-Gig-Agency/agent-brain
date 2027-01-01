@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { evaluateGuestInterview } from "../cognitive-router/integrations/musicdna/guest-evaluator.js";
+import { isGuestInterview } from "../cognitive-router/integrations/musicdna/guest-interview-v1.js";
 
 import {
   ROUTER_INTAKE_RECOMMEND_V1_PATH,
@@ -122,8 +124,11 @@ export type RouterRecommendServerOptions = {
   /** When true, skip bearer check (local dev only; AB-26). */
   allowUnauthenticated?: boolean;
   bearerToken?: string;
+  musicDnaEvaluatorToken?: string;
   port?: number;
 };
+
+const MUSICDNA_EVALUATE_PATH = "/v1/musicdna/guest-interviews/evaluate";
 
 /**
  * Thin internal HTTP server: POST /v1/recommend (structured terrain), POST /v1/intake-recommend (messy text, AB-40),
@@ -133,6 +138,7 @@ export function createRouterRecommendHttpServer(options: RouterRecommendServerOp
   const allowUnauthenticated =
     options.allowUnauthenticated ?? process.env.ROUTER_RECOMMEND_ALLOW_UNAUTHENTICATED === "true";
   const bearerToken = options.bearerToken ?? process.env.ROUTER_RECOMMEND_BEARER_TOKEN;
+  const evaluatorToken = options.musicDnaEvaluatorToken ?? process.env.AGENT_BRAIN_MUSICDNA_EVALUATOR_TOKEN;
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const requestId = randomUUID();
@@ -173,8 +179,11 @@ export function createRouterRecommendHttpServer(options: RouterRecommendServerOp
         return;
       }
 
-      if (method === "POST" && (path === ROUTER_RECOMMEND_V1_PATH || path === ROUTER_INTAKE_RECOMMEND_V1_PATH)) {
-        const auth = checkBearerAuth(req, bearerToken, allowUnauthenticated);
+      if (method === "POST" && (path === ROUTER_RECOMMEND_V1_PATH || path === ROUTER_INTAKE_RECOMMEND_V1_PATH ||
+          path === MUSICDNA_EVALUATE_PATH)) {
+        const guestEvaluation = path === MUSICDNA_EVALUATE_PATH;
+        const auth = guestEvaluation ? checkBearerAuth(req, evaluatorToken, false)
+          : checkBearerAuth(req, bearerToken, allowUnauthenticated);
         if (!auth.ok) {
           sendJson(res, auth.status, auth.body);
           finish(auth.status, auth.body.error.message);
@@ -211,6 +220,17 @@ export function createRouterRecommendHttpServer(options: RouterRecommendServerOp
         } catch {
           sendJson(res, 400, { error: { code: "INVALID_JSON", message: "Body is not valid JSON" } });
           finish(400);
+          return;
+        }
+
+        if (guestEvaluation) {
+          if (!isGuestInterview(parsed)) {
+            sendJson(res, 400, { error: { code: "INVALID_INTERVIEW", message: "Invalid Music DNA observation" } });
+            finish(400);
+            return;
+          }
+          sendJson(res, 200, evaluateGuestInterview(parsed));
+          finish(200);
           return;
         }
 
