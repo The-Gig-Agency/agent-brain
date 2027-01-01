@@ -129,7 +129,8 @@ async function main(): Promise<void> {
     revision: 2, day: "2027-01-01", selector: null, accuracy: "mixed",
     rounds: [
       { pairing: "00000000-0000-4000-8000-000000000002", selected: null, other: null },
-      { pairing: "00000000-0000-4000-8000-000000000003", selected: "00000000-0000-4000-8000-000000000004", other: "00000000-0000-4000-8000-000000000005" },
+      ...[3, 4, 5, 6].map((n) => ({ pairing: "00000000-0000-4000-8000-00000000000" + n,
+        selected: "00000000-0000-4000-8000-000000000010", other: "00000000-0000-4000-8000-000000000011" })),
     ],
   };
   const guestUrl = `${base}/v1/musicdna/guest-interviews/evaluate`;
