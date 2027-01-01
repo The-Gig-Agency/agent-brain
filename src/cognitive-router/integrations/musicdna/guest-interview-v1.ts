@@ -49,7 +49,8 @@ export function isGuestInterview(value: unknown): value is GuestInterview {
     !Number.isFinite(Date.parse(value.day)) || new Date(value.day).toISOString().slice(0, 10) !== value.day ||
     (value.selector !== null && (typeof value.selector !== "string" || !/^[0-9a-f]{64}$/.test(value.selector))) ||
     !Array.isArray(value.rounds) || value.rounds.length > 32 || !value.rounds.every(round) ||
-    new Set(value.rounds.filter((entry) => entry.selected !== null).map((entry) => entry.pairing)).size < 4) return false;
+    new Set(value.rounds.map((entry) => entry.pairing)).size !== value.rounds.length ||
+    value.rounds.filter((entry) => entry.selected !== null).length < 4) return false;
   return (value.revision === 1 && value.accuracy === null) || (value.revision === 2 &&
     (value.accuracy === "accurate" || value.accuracy === "mixed" || value.accuracy === "not_accurate"));
 }

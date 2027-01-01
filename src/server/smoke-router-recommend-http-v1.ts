@@ -138,6 +138,9 @@ async function main(): Promise<void> {
     headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" } });
   await expectStatus(guestUrl, 401, request(guest, token));
   await expectStatus(guestUrl, 400, request({ ...guest, transcript: "fixture private text" }, evaluatorToken));
+  for (const round of guest.rounds.slice(0, 2)) {
+    await expectStatus(guestUrl, 400, request({ ...guest, rounds: [...guest.rounds, round] }, evaluatorToken));
+  }
   const evaluation = await expectStatus(guestUrl, 200, request(guest, evaluatorToken));
   if (!isEvaluationFor(await evaluation.json(), guest)) throw new Error("Wrong Music DNA evaluation receipt");
 
