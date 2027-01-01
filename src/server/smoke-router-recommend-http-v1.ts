@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 
 import { ROUTER_RECOMMEND_API_VERSION, ROUTER_INTAKE_RECOMMEND_V1_PATH } from "./constants.js";
 import { createRouterRecommendHttpServer } from "./http-server.js";
+import { isEvaluationFor, type GuestInterview } from "../cognitive-router/integrations/musicdna/guest-interview-v1.js";
 
 function listenOnRandomPort(server: Server): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -65,7 +66,9 @@ async function main(): Promise<void> {
   await closeServer(misconfigured);
 
   const token = "smoke-token";
-  const server = createRouterRecommendHttpServer({ allowUnauthenticated: false, bearerToken: token });
+  const evaluatorToken = "fixture-evaluator-token";
+  const server = createRouterRecommendHttpServer({ allowUnauthenticated: false, bearerToken: token,
+    musicDnaEvaluatorToken: evaluatorToken });
   const port = await listenOnRandomPort(server);
   const base = `http://127.0.0.1:${port}`;
 
@@ -120,6 +123,26 @@ async function main(): Promise<void> {
   if (!intakeBody.ingestion?.terrain_profile || !intakeBody.recommendation?.primary_regime) {
     throw new Error(`Unexpected intake response shape: ${JSON.stringify(intakeBody)}`);
   }
+
+  const guest: GuestInterview = {
+    version: "musicdna-guest-interview.v1", interview_id: "00000000-0000-4000-8000-000000000001",
+    revision: 2, day: "2027-01-01", selector: null, accuracy: "mixed",
+    rounds: [
+      { pairing: "00000000-0000-4000-8000-000000000002", selected: null, other: null },
+      ...[3, 4, 5, 6].map((n) => ({ pairing: "00000000-0000-4000-8000-00000000000" + n,
+        selected: "00000000-0000-4000-8000-000000000010", other: "00000000-0000-4000-8000-000000000011" })),
+    ],
+  };
+  const guestUrl = `${base}/v1/musicdna/guest-interviews/evaluate`;
+  const request = (data: unknown, bearer: string) => ({ method: "POST", body: JSON.stringify(data),
+    headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" } });
+  await expectStatus(guestUrl, 401, request(guest, token));
+  await expectStatus(guestUrl, 400, request({ ...guest, transcript: "fixture private text" }, evaluatorToken));
+  for (const round of guest.rounds.slice(0, 2)) {
+    await expectStatus(guestUrl, 400, request({ ...guest, rounds: [...guest.rounds, round] }, evaluatorToken));
+  }
+  const evaluation = await expectStatus(guestUrl, 200, request(guest, evaluatorToken));
+  if (!isEvaluationFor(await evaluation.json(), guest)) throw new Error("Wrong Music DNA evaluation receipt");
 
   await closeServer(server);
   console.log(JSON.stringify({ smoke: "router-recommend-http-v1", status: "ok" }));
