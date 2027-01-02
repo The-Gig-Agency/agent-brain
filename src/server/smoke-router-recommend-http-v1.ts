@@ -144,6 +144,28 @@ async function main(): Promise<void> {
   const evaluation = await expectStatus(guestUrl, 200, request(guest, evaluatorToken));
   if (!isEvaluationFor(await evaluation.json(), guest)) throw new Error("Wrong Music DNA evaluation receipt");
 
+  const baseline = "a".repeat(64);
+  const batch = Array.from({ length: 42 }, (_, i) => ({
+    interview_id: `00000000-0000-4000-9000-${String(i).padStart(12, "0")}`,
+    day: i < 28 ? "2027-01-01" : "2027-01-02",
+    rounds: guest.rounds.map(({ pairing, selected }) => ({ pairing, picked: selected !== null })),
+  }));
+  const candidateUrl = `${base}/v1/musicdna/guest-interviews/pairing-candidate`;
+  const candidateRequest = { baseline, observations: batch };
+  await expectStatus(candidateUrl, 401, request(candidateRequest, token));
+  await expectStatus(candidateUrl, 400, request({ baseline, observations: [...batch, batch[0]] }, evaluatorToken));
+  await expectStatus(candidateUrl, 400, request({ ...candidateRequest, baseline: "invalid" }, evaluatorToken));
+  const insufficient = await expectStatus(candidateUrl, 200, request({ baseline, observations: batch.slice(0, 5) }, evaluatorToken));
+  if ((await insufficient.json()).candidate !== null) throw new Error("Trained on insufficient evidence");
+  const response = await expectStatus(candidateUrl, 200, request(candidateRequest, evaluatorToken));
+  const result = await response.json();
+  if (result.candidate?.comparison?.holdout_interviews !== 14 ||
+      result.candidate?.weights?.length !== 5 ||
+      result.candidate.comparison.baseline_brier <= result.candidate.comparison.candidate_brier ||
+      batch.some((row) => JSON.stringify(result).includes(row.interview_id))) throw new Error("Wrong pairing candidate");
+  const replay = await expectStatus(candidateUrl, 200, request({ ...candidateRequest, observations: [...batch].reverse() }, evaluatorToken));
+  if (JSON.stringify(await replay.json()) !== JSON.stringify(result)) throw new Error("Unstable pairing candidate");
+
   await closeServer(server);
   console.log(JSON.stringify({ smoke: "router-recommend-http-v1", status: "ok" }));
 }

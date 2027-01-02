@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { evaluateGuestInterview } from "../cognitive-router/integrations/musicdna/guest-evaluator.js";
+import { isPairingCandidateRequest, proposePairingCandidate } from "../cognitive-router/integrations/musicdna/pairing-candidate-v1.js";
 import { isGuestInterview } from "../cognitive-router/integrations/musicdna/guest-interview-v1.js";
 
 import {
@@ -128,6 +129,8 @@ export type RouterRecommendServerOptions = {
   port?: number;
 };
 
+const MUSICDNA_PAIRING_CANDIDATE_PATH = "/v1/musicdna/guest-interviews/pairing-candidate";
+const MUSICDNA_PAIRING_CANDIDATE_MAX_BYTES = 1024 * 1024;
 const MUSICDNA_EVALUATE_PATH = "/v1/musicdna/guest-interviews/evaluate";
 
 /**
@@ -180,9 +183,10 @@ export function createRouterRecommendHttpServer(options: RouterRecommendServerOp
       }
 
       if (method === "POST" && (path === ROUTER_RECOMMEND_V1_PATH || path === ROUTER_INTAKE_RECOMMEND_V1_PATH ||
-          path === MUSICDNA_EVALUATE_PATH)) {
+          path === MUSICDNA_EVALUATE_PATH || path === MUSICDNA_PAIRING_CANDIDATE_PATH)) {
         const guestEvaluation = path === MUSICDNA_EVALUATE_PATH;
-        const auth = guestEvaluation ? checkBearerAuth(req, evaluatorToken, false)
+        const pairingCandidate = path === MUSICDNA_PAIRING_CANDIDATE_PATH;
+        const auth = guestEvaluation || pairingCandidate ? checkBearerAuth(req, evaluatorToken, false)
           : checkBearerAuth(req, bearerToken, allowUnauthenticated);
         if (!auth.ok) {
           sendJson(res, auth.status, auth.body);
@@ -199,15 +203,16 @@ export function createRouterRecommendHttpServer(options: RouterRecommendServerOp
           return;
         }
 
+        const maxBodyBytes = pairingCandidate ? MUSICDNA_PAIRING_CANDIDATE_MAX_BYTES : ROUTER_RECOMMEND_MAX_BODY_BYTES;
         let rawBody: string;
         try {
-          rawBody = await readJsonBody(req, ROUTER_RECOMMEND_MAX_BODY_BYTES);
+          rawBody = await readJsonBody(req, maxBodyBytes);
         } catch (error) {
           const tooLarge = error instanceof Error && error.message === "BODY_TOO_LARGE";
           sendJson(res, tooLarge ? 413 : 400, {
             error: {
               code: tooLarge ? "PAYLOAD_TOO_LARGE" : "INVALID_BODY",
-              message: tooLarge ? `Request body exceeds ${ROUTER_RECOMMEND_MAX_BODY_BYTES} bytes` : "Could not read body",
+              message: tooLarge ? `Request body exceeds ${maxBodyBytes} bytes` : "Could not read body",
             },
           });
           finish(tooLarge ? 413 : 400);
@@ -220,6 +225,17 @@ export function createRouterRecommendHttpServer(options: RouterRecommendServerOp
         } catch {
           sendJson(res, 400, { error: { code: "INVALID_JSON", message: "Body is not valid JSON" } });
           finish(400);
+          return;
+        }
+
+        if (pairingCandidate) {
+          if (!isPairingCandidateRequest(parsed)) {
+            sendJson(res, 400, { error: { code: "INVALID_OBSERVATIONS", message: "Invalid baseline observation batch" } });
+            finish(400);
+            return;
+          }
+          sendJson(res, 200, { candidate: proposePairingCandidate(parsed) });
+          finish(200);
           return;
         }
 
